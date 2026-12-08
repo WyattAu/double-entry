@@ -1,10 +1,10 @@
 # double-entry
 
-> . Part of the WyattAu estate: https://wyattsnotes.wyattau.com
+> Immutable double-entry accounting core: append-only journals, balanced posting, period close, reversal by counter-entry. Part of the WyattAu estate: https://wyattsnotes.wyattau.com
 
 ## Crates
 
-- [double-entry](https://docs.rs/double-entry): v?, 
+- [double-entry](https://docs.rs/double-entry): v0.1.1, Immutable double-entry accounting core: append-only journals, balanced posting, period close, reversal by counter-entry
 
 ## Docs
 
