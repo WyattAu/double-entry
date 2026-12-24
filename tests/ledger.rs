@@ -15,8 +15,8 @@
 )]
 
 use double_entry::{
-    Account, AccountType, Amount, JournalEntry, Ledger, Line, PostError, RoundingMode, Side,
-    currencies,
+    Account, AccountType, Amount, JournalEntry, Ledger, Line, PostError, ProductTag, RoundingMode,
+    Side, currencies,
 };
 
 fn usd(minor_units: i64) -> Amount {
@@ -737,4 +737,94 @@ fn a_duplicate_identifier_is_refused() {
         ledger.post(&again, version),
         Err(PostError::DuplicateId { .. })
     ));
+}
+
+#[test]
+fn product_slug_validation_edges() {
+    // The shapes the monetization reports actually use.
+    assert!(ProductTag::new("x402.digest.weekly").is_ok());
+    assert!(ProductTag::new("crawlkit.audit").is_ok());
+    assert!(ProductTag::new("a-b.c1").is_ok());
+
+    let err = ProductTag::new("").expect_err("empty is refused");
+    assert_eq!(err.tag, "");
+    assert!(err.to_string().contains("invalid product slug"));
+
+    // Case, unicode, whitespace and other separators are refused.
+    assert!(ProductTag::new("X402").is_err());
+    assert!(ProductTag::new("café").is_err());
+    assert!(ProductTag::new("crawl_kit").is_err());
+    assert!(ProductTag::new("crawlkit audit").is_err());
+
+    // Ordering is derived, so a report grouping into a BTreeMap is
+    // deterministic: byte order, `crawlkit` before `x402`.
+    let crawl = ProductTag::new("crawlkit.audit").expect("valid");
+    let x402 = ProductTag::new("x402.digest.weekly").expect("valid");
+    assert!(crawl < x402);
+    assert_eq!(x402.as_str(), "x402.digest.weekly");
+    assert_eq!(x402.to_string(), "x402.digest.weekly");
+}
+
+#[test]
+fn product_dimension_posts_balances_and_reverses_with_the_leg() {
+    let tag = ProductTag::new("x402.digest.weekly").expect("valid");
+    let mut ledger = ledger_with_accounts();
+
+    let entry = JournalEntry::draft(
+        "INV-X402",
+        "2026-03-01",
+        "2026-03",
+        vec![
+            Line::debit("1200", usd(12_000)),
+            // Only the revenue leg is tagged; a dimension on one leg and not
+            // the other is fine, because it never enters the balance.
+            Line::credit("4000", usd(12_000)).with_product(tag.clone()),
+        ],
+    );
+    let version = ledger.version();
+    ledger.post(&entry, version).expect("a tagged entry posts");
+
+    let posted = ledger.entry("INV-X402").expect("posted");
+    assert_eq!(
+        posted.lines[1].product().map(ProductTag::as_str),
+        Some("x402.digest.weekly"),
+        "the tag survives the post"
+    );
+    assert!(posted.lines[0].product().is_none(), "untagged stays None");
+    assert_eq!(
+        ledger.balance(&double_entry::AccountId::new("4000")),
+        -12_000,
+        "the dimension does not move the balance"
+    );
+
+    let version = ledger.version();
+    ledger
+        .reverse(
+            "INV-X402",
+            "REV-X402",
+            "2026-03-15",
+            "2026-03",
+            None,
+            version,
+        )
+        .expect("reverses");
+    let counter = ledger.entry("REV-X402").expect("counter-entry");
+    assert_eq!(
+        counter.lines[1].product().map(ProductTag::as_str),
+        Some("x402.digest.weekly"),
+        "the reversal mirrors the dimension, like the memo"
+    );
+}
+
+#[test]
+fn product_participates_in_line_equality_like_memo() {
+    let tag = ProductTag::new("crawlkit.audit").expect("valid");
+    let other = ProductTag::new("x402.digest.weekly").expect("valid");
+
+    let bare = Line::credit("4000", usd(12_000));
+    let tagged = bare.clone().with_product(tag.clone());
+    assert_ne!(bare, tagged, "the dimension is part of the leg's identity");
+    assert_eq!(bare, Line::credit("4000", usd(12_000)));
+    assert_ne!(tagged, tagged.clone().with_product(other));
+    assert_eq!(tagged.clone().with_product(tag), tagged);
 }

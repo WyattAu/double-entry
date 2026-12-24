@@ -5,6 +5,32 @@ Changelog](https://keepachangelog.com/); versions follow [semver](https://semver
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-24
+
+### Added
+
+- An optional product dimension on ledger lines: `Line::product` holds a
+  validated `ProductTag` slug (non-empty, lowercase ASCII letters, digits,
+  dots and dashes; `x402.digest.weekly`, `crawlkit.audit`), attached with
+  `with_product` and read with `Line::product`. Additive and non-breaking:
+  the tag is attribution only and never enters a balance, a totals sum or a
+  posting decision, and `reverse` carries it onto the mirrored leg the same
+  way it carries `memo`. Lines compare structurally, so the dimension
+  participates in equality the way `memo` already does.
+- `ProductTag::new` validates the slug and returns `ProductTagError`; the tag
+  derives `Ord` and `Hash`, so a report grouping tags into a map is
+  deterministic.
+
+### Notes
+
+- The crate has no serialization layer and no serde dependency; persistence
+  is the caller's concern. When deriving serde on these types downstream,
+  put `#[serde(default, skip_serializing_if = "Option::is_none")]` on
+  `Line::product`: readers written before the field existed accept new data
+  only if they permit unknown fields, while new readers always treat a
+  missing field as untagged. That one-way direction is documented on the
+  field.
+
 ## [0.1.0] - 2026-10-05
 
 Initial release: the accounting core, written against primary sources rather

@@ -149,7 +149,73 @@ impl Side {
     }
 }
 
+/// A validated product slug a line can carry as an optional dimension.
+///
+/// A slug is non-empty and uses only lowercase ASCII letters, digits, dots and
+/// dashes. The convention is `crate.product` shaped (`x402.digest.weekly`,
+/// `crawlkit.audit`) so a revenue report can group postings by product without
+/// a lookup table.
+///
+/// The tag is **attribution only**. It never enters a balance, a totals sum or
+/// a currency check; refusing or omitting it changes nothing about whether an
+/// entry posts. It is carried onto a counter-entry when its leg is mirrored,
+/// the same way `memo` is, so a reversal keeps the revenue lineage it undoes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProductTag(String);
+
+/// Why a product slug was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductTagError {
+    /// The rejected string.
+    pub tag: String,
+}
+
+impl fmt::Display for ProductTagError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid product slug {}: a slug is non-empty and uses only \
+             lowercase ASCII letters, digits, dots and dashes",
+            self.tag
+        )
+    }
+}
+
+impl std::error::Error for ProductTagError {}
+
+impl ProductTag {
+    /// Validate and wrap a product slug.
+    pub fn new(tag: impl Into<String>) -> Result<Self, ProductTagError> {
+        let tag = tag.into();
+        let valid = !tag.is_empty()
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-');
+        if valid {
+            Ok(Self(tag))
+        } else {
+            Err(ProductTagError { tag })
+        }
+    }
+
+    /// The slug as a string.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProductTag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// One leg of a journal entry.
+///
+/// A `Line` compares structurally, field by field: two legs are equal when
+/// everything on them, including `memo` and `product`, is equal. The ledger's
+/// arithmetic never compares lines, so the dimension cannot shift a balance;
+/// it only changes whether two legs *describe* the same attribution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     /// The account debited or credited.
@@ -161,6 +227,15 @@ pub struct Line {
     pub amount: Amount,
     /// An optional note for this leg.
     pub memo: Option<String>,
+    /// An optional product dimension, for reports that rank demand by revenue.
+    ///
+    /// Additive and optional: a line without one is complete, and omitting the
+    /// tag changes no ledger behaviour. The crate itself has no serialization
+    /// layer, so persistence is the caller's concern; when deriving serde on
+    /// these types downstream, put `#[serde(default, skip_serializing_if =
+    /// "Option::is_none")]` on this field so readers written before the field
+    /// existed accept data carrying it only when they permit unknown fields.
+    pub product: Option<ProductTag>,
 }
 
 impl Line {
@@ -171,6 +246,7 @@ impl Line {
             side: Side::Debit,
             amount,
             memo: None,
+            product: None,
         }
     }
 
@@ -181,6 +257,7 @@ impl Line {
             side: Side::Credit,
             amount,
             memo: None,
+            product: None,
         }
     }
 
@@ -188,6 +265,20 @@ impl Line {
     pub fn with_memo(mut self, memo: impl Into<String>) -> Self {
         self.memo = Some(memo.into());
         self
+    }
+
+    /// Attach a product dimension to this leg.
+    ///
+    /// Takes an already validated [`ProductTag`], so the builder stays
+    /// infallible and slug validation happens where the string is known.
+    pub fn with_product(mut self, product: ProductTag) -> Self {
+        self.product = Some(product);
+        self
+    }
+
+    /// This leg's product dimension, if tagged.
+    pub fn product(&self) -> Option<&ProductTag> {
+        self.product.as_ref()
     }
 
     /// This leg's amount in whole minor units, or `None` if it carries a
@@ -752,6 +843,7 @@ impl Ledger {
                     side: l.side.opposite(),
                     amount: l.amount.magnitude(),
                     memo: l.memo.clone(),
+                    product: l.product.clone(),
                 })
                 .collect(),
             state: EntryState::Draft,
